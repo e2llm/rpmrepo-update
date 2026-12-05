@@ -1,35 +1,54 @@
 package repo
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/e2llm/rpmrepo-update/pkg/backend"
 	"github.com/e2llm/rpmrepo-update/pkg/metadata"
 )
 
-// findTestRPM locates a real RPM for testing (from system cache or packages).
-func findTestRPM(t *testing.T) string {
-	t.Helper()
-	candidates := []string{
-		"/var/cache/PackageKit/10/metadata/epel-10-x86_64/packages",
-		"/var/cache/dnf",
+const testRPM = "../../testdata/rpmrepo-fixture-1.0-1.noarch.rpm"
+
+func TestSignedRPMMetadataMatchesStoredBytes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("rpmsign requires a Unix environment")
 	}
-	for _, dir := range candidates {
-		matches, _ := filepath.Glob(filepath.Join(dir, "*.rpm"))
-		if len(matches) > 0 {
-			return matches[0]
-		}
-		// Check one level deeper
-		matches, _ = filepath.Glob(filepath.Join(dir, "*", "*.rpm"))
-		if len(matches) > 0 {
-			return matches[0]
-		}
+	bin := t.TempDir()
+	// Model a signer that changes the file length as well as its checksum.
+	signer := "#!/bin/sh\nfor file do :; done\nprintf signed >> \"$file\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "rpmsign"), []byte(signer), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	t.Skip("no RPM files found on system for integration test")
-	return ""
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	ctx := context.Background()
+	b := backend.NewFSBackend(t.TempDir())
+	r := New(b)
+	if err := r.InitRepo(ctx, "sha256", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.AddRPMs(ctx, []string{testRPM}, false, false, true); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := b.ReadFile(ctx, filepath.Base(testRPM))
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := metadata.ComputeChecksum(stored, "sha256")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, pkgs, _, err := r.loadPackages(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pkgs) != 1 || pkgs[0].PkgID != digest || pkgs[0].SizePackage != uint64(len(stored)) {
+		t.Fatalf("metadata does not describe signed RPM: %+v", pkgs)
+	}
 }
 
 // TestInitCheckEmpty tests init + check on an empty repo.
@@ -102,7 +121,7 @@ func TestInitSHA512(t *testing.T) {
 
 // TestFullCycleWithRealRPM tests init -> add -> check -> remove -> check.
 func TestFullCycleWithRealRPM(t *testing.T) {
-	rpmPath := findTestRPM(t)
+	rpmPath := testRPM
 
 	dir := t.TempDir()
 	b := backend.NewFSBackend(dir)
@@ -167,7 +186,7 @@ func TestFullCycleWithRealRPM(t *testing.T) {
 
 // TestAddDryRun verifies dry-run doesn't write anything.
 func TestAddDryRun(t *testing.T) {
-	rpmPath := findTestRPM(t)
+	rpmPath := testRPM
 
 	dir := t.TempDir()
 	b := backend.NewFSBackend(dir)
@@ -211,7 +230,7 @@ func TestAddDryRun(t *testing.T) {
 
 // TestAddDuplicateError verifies duplicate detection.
 func TestAddDuplicateError(t *testing.T) {
-	rpmPath := findTestRPM(t)
+	rpmPath := testRPM
 
 	dir := t.TempDir()
 	b := backend.NewFSBackend(dir)
@@ -234,7 +253,7 @@ func TestAddDuplicateError(t *testing.T) {
 
 // TestAddReplaceExisting verifies replace-existing flag.
 func TestAddReplaceExisting(t *testing.T) {
-	rpmPath := findTestRPM(t)
+	rpmPath := testRPM
 
 	dir := t.TempDir()
 	b := backend.NewFSBackend(dir)
@@ -265,7 +284,7 @@ func TestAddReplaceExisting(t *testing.T) {
 
 // TestRemoveDryRun verifies remove dry-run.
 func TestRemoveDryRun(t *testing.T) {
-	rpmPath := findTestRPM(t)
+	rpmPath := testRPM
 
 	dir := t.TempDir()
 	b := backend.NewFSBackend(dir)
@@ -307,7 +326,7 @@ func TestRemoveDryRun(t *testing.T) {
 
 // TestRemoveByNEVRA tests removal by NEVRA identifier.
 func TestRemoveByNEVRA(t *testing.T) {
-	rpmPath := findTestRPM(t)
+	rpmPath := testRPM
 
 	dir := t.TempDir()
 	b := backend.NewFSBackend(dir)
@@ -364,7 +383,7 @@ func TestRemoveNotFound(t *testing.T) {
 
 // TestCheckDetectsOrphanRPM verifies check catches unreferenced RPMs.
 func TestCheckDetectsOrphanRPM(t *testing.T) {
-	rpmPath := findTestRPM(t)
+	rpmPath := testRPM
 
 	dir := t.TempDir()
 	b := backend.NewFSBackend(dir)
@@ -393,7 +412,7 @@ func TestCheckDetectsOrphanRPM(t *testing.T) {
 
 // TestCheckDetectsMissingRPM verifies check catches missing RPMs referenced in metadata.
 func TestCheckDetectsMissingRPM(t *testing.T) {
-	rpmPath := findTestRPM(t)
+	rpmPath := testRPM
 
 	dir := t.TempDir()
 	b := backend.NewFSBackend(dir)
@@ -421,7 +440,7 @@ func TestCheckDetectsMissingRPM(t *testing.T) {
 
 // TestAddWithDestPrefix tests adding RPMs with a destination prefix.
 func TestAddWithDestPrefix(t *testing.T) {
-	rpmPath := findTestRPM(t)
+	rpmPath := testRPM
 
 	dir := t.TempDir()
 	b := backend.NewFSBackend(dir)
@@ -447,8 +466,7 @@ func TestAddWithDestPrefix(t *testing.T) {
 	}
 }
 
-// TestCheckWithWarnings verifies check returns warnings for unknown metadata types.
-func TestCheckWithWarnings(t *testing.T) {
+func TestUnknownMetadataPolicy(t *testing.T) {
 	dir := t.TempDir()
 	b := backend.NewFSBackend(dir)
 	r := New(b)
@@ -480,5 +498,16 @@ func TestCheckWithWarnings(t *testing.T) {
 	result := r.CheckDetailed(ctx)
 	if len(result.Warnings) == 0 {
 		t.Fatal("expected warnings for unknown metadata type")
+	}
+	r.AllowUnknown = false
+	if err := r.AddRPMs(ctx, []string{testRPM}, false, false, false); err == nil {
+		t.Fatal("expected strict mode to reject unknown metadata")
+	}
+	after, err := b.ReadFile(ctx, "repodata/repomd.xml")
+	if err != nil || !bytes.Equal(after, newRepomd) {
+		t.Fatalf("strict add changed the manifest: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, filepath.Base(testRPM))); !os.IsNotExist(err) {
+		t.Fatalf("strict add wrote an RPM: %v", err)
 	}
 }

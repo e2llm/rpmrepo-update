@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -75,6 +76,26 @@ func TestWriteMetadataConflict(t *testing.T) {
 	err := (&Repo{backend: cb, logger: newTestLogger(t)}).writeMetadata(ctx, md, pkgs, "sha256", now)
 	if err == nil {
 		t.Fatalf("expected conflict error")
+	}
+}
+
+func TestRemoveKeepsRPMOnConflict(t *testing.T) {
+	ctx := context.Background()
+	b := newMemBackend()
+	r := New(b)
+	if err := r.InitRepo(ctx, "sha256", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.AddRPMs(ctx, []string{testRPM}, false, false, false); err != nil {
+		t.Fatal(err)
+	}
+	conflicted := New(&conflictBackend{*b})
+	name := filepath.Base(testRPM)
+	if err := conflicted.RemoveRPMs(ctx, []string{name}, false, true, false); err == nil {
+		t.Fatal("expected conflict")
+	}
+	if _, ok := b.files[name]; !ok {
+		t.Fatal("the published RPM was deleted on conflict")
 	}
 }
 

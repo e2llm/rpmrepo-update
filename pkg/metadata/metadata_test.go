@@ -1,6 +1,8 @@
 package metadata
 
 import (
+	"bytes"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -176,9 +178,6 @@ func TestRenderParseRoundTripMultiple(t *testing.T) {
 }
 
 func TestRenderParseRoundTripWithDeps(t *testing.T) {
-	// Note: Go's encoding/xml doesn't properly handle rpm: namespace prefix during unmarshal.
-	// Dependencies are populated from actual RPM files via inspector, not XML round-trip.
-	// This test verifies that packages with dependencies can be rendered without error.
 	pkgs := []Package{
 		{
 			Name:         "foo",
@@ -187,6 +186,10 @@ func TestRenderParseRoundTripWithDeps(t *testing.T) {
 			Release:      "1",
 			ChecksumType: "sha256",
 			PkgID:        "abcdef",
+			License:      "MIT", Vendor: "example", Group: "test", SourceRPM: "foo.src.rpm",
+			BuildHost: "builder", HeaderStart: 96, HeaderEnd: 2048,
+			Conflicts: []Relation{{Name: "oldfoo"}},
+			Obsoletes: []Relation{{Name: "olderfoo", Flags: "LT", Ver: "1"}},
 			Requires: []Relation{
 				{Name: "bar", Flags: "GE", Ver: "1.0"},
 			},
@@ -201,6 +204,9 @@ func TestRenderParseRoundTripWithDeps(t *testing.T) {
 		t.Fatalf("render: %v", err)
 	}
 
+	// An independent producer can bind the RPM namespace to any prefix.
+	primaryXML = bytes.ReplaceAll(primaryXML, []byte("rpm:"), []byte("r:"))
+	primaryXML = bytes.ReplaceAll(primaryXML, []byte("xmlns:rpm="), []byte("xmlns:r="))
 	outPkgs, err := ParsePackagesFromXML(primaryXML, filelistsXML, otherXML)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
@@ -208,8 +214,7 @@ func TestRenderParseRoundTripWithDeps(t *testing.T) {
 	if len(outPkgs) != 1 {
 		t.Fatalf("expected 1 package, got %d", len(outPkgs))
 	}
-	// Verify basic package info is preserved
-	if outPkgs[0].Name != "foo" {
-		t.Errorf("expected name 'foo', got %q", outPkgs[0].Name)
+	if !reflect.DeepEqual(outPkgs[0], pkgs[0]) {
+		t.Errorf("package changed on round-trip:\ngot  %+v\nwant %+v", outPkgs[0], pkgs[0])
 	}
 }

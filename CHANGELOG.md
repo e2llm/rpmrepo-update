@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Build releases with Go 1.27.x. The minimum source toolchain is Go 1.26.
+- Update the AWS SDK and S3 transfer manager. Use go-rpmutils v0.5.0 for RPM headers, removing the deprecated OpenPGP implementation from the dependency graph.
+- Preserve RPM dependency relations and header fields when rewriting core metadata. Compute signed RPM sizes, checksums and header ranges from the published bytes.
+- Reject unknown metadata before writing in strict mode. Delete removed RPMs after the updated metadata has been published.
+- Exercise real RPMs in the CLI and repository tests. Verify module checksums in CI, gate on govulncheck and Trivy, and generate SHA256SUMS for release binaries.
+
 ## v1.3.1
 
 - Security (Go stdlib): rebuilt on Go 1.25.11 — fixes `crypto/x509` quadratic hostname verification (CVE-2026-27145) and `net/textproto` error injection (CVE-2026-42507)

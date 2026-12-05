@@ -47,7 +47,7 @@ func run(ctx context.Context, args []string) error {
 	root.StringVar(&gpgKey, "gpg-key", "", "GPG key ID to use when signing (default: gpg defaults)")
 	root.BoolVar(&signRPMs, "sign-rpms", false, "re-sign RPMs before adding (GPG)")
 	root.StringVar(&s3Endpoint, "s3-endpoint", "", "S3 endpoint URL for S3-compatible storage (e.g., MinIO)")
-	root.StringVar(&s3Region, "s3-region", "", "S3 region (default: AWS_REGION env or us-east-1)")
+	root.StringVar(&s3Region, "s3-region", "", "S3 region (defaults to AWS SDK configuration)")
 	root.BoolVar(&s3DisableETag, "s3-disable-etag", false, "disable ETag-based conflict detection (for R2, etc.)")
 	root.Usage = func() {
 		_, _ = fmt.Fprintf(root.Output(), "Usage: rpmrepo-update [global flags] <command> [args]\n")

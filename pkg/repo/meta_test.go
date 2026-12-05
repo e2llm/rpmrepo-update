@@ -32,7 +32,7 @@ func TestAssembleRepoMDUnknownWarning(t *testing.T) {
 		{Type: "filelists", Checksum: "c", OpenChecksum: "d", Path: "repodata/c-filelists.xml.gz", Size: 1, OpenSize: 1},
 		{Type: "other", Checksum: "e", OpenChecksum: "f", Path: "repodata/e-other.xml.gz", Size: 1, OpenSize: 1},
 	}
-	_, warnings := assembleRepoMD(old, core, "sha256", time.Unix(0, 0), true)
+	_, warnings := assembleRepoMD(old, core, "sha256", time.Unix(0, 0))
 	if len(warnings) != 1 {
 		t.Fatalf("expected 1 warning, got %d: %v", len(warnings), warnings)
 	}

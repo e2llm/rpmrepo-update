@@ -1,18 +1,13 @@
 # rpmrepo-update
 
-[![Go Version](https://img.shields.io/badge/Go-1.25+-00ADD8?logo=go)](https://go.dev/)
+[![Go Version](https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go)](https://go.dev/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
 A fast, incremental RPM repository metadata updater written in Go. Add or remove packages from YUM/DNF repositories without downloading the entire repo.
 
 ## Why?
 
-Traditional `createrepo` requires downloading the entire repository metadata to add a single package. For large repositories on S3/MinIO, this means:
-- Slow CI pipelines (minutes instead of seconds)
-- High bandwidth costs
-- Race conditions with parallel builds
-
-**rpmrepo-update** solves this with incremental updates and atomic S3 operations.
+A CI job can publish a new package directly to an S3 or MinIO repository. The updater reads the active primary, filelists and other XML indexes and inspects the incoming RPMs. Existing RPM payloads stay in storage.
 
 ## Quick Example
 
@@ -25,21 +20,12 @@ rpmrepo-update --backend s3 --repo-root s3://my-bucket/repo add ./my-package-1.0
 
 - **Incremental updates** - Add or remove RPMs without syncing entire repositories
 - **Multiple backends** - Supports local filesystem and S3 (including S3-compatible storage like MinIO)
-- **Atomic operations** - Maintains repository consistency with ETag-based conflict detection for S3
+- **Conditional publication** - S3 compares the manifest ETag when replacing `repomd.xml`
 - **GPG signing** - Sign repository metadata and RPM packages
 - **Checksum support** - SHA-256 and SHA-512 checksums
 - **Dry-run mode** - Preview changes before applying them
 
-## Comparison with createrepo
-
-| Feature | createrepo_c | rpmrepo-update |
-|---------|--------------|----------------|
-| Downloads entire repo | Yes | No |
-| Incremental updates | No | Yes |
-| Native S3 support | No | Yes |
-| Atomic operations (ETag) | No | Yes |
-| Parallel CI safe | No | Yes |
-| Time for 1 package | O(repo size) | O(1) |
+Update time and memory scale with the size of the repository metadata and incoming RPMs. To reduce repeated work, add a batch of RPMs in one command.
 
 ## Installation
 
@@ -49,17 +35,17 @@ Download the latest release:
 
 ```bash
 # Linux (amd64)
-curl -L https://github.com/e2llm/rpmrepo-update/releases/latest/download/rpmrepo-update-linux-amd64 -o rpmrepo-update
+curl -fL https://github.com/e2llm/rpmrepo-update/releases/latest/download/rpmrepo-update-linux-amd64 -o rpmrepo-update
 chmod +x rpmrepo-update
 sudo mv rpmrepo-update /usr/local/bin/
 
 # Linux (arm64)
-curl -L https://github.com/e2llm/rpmrepo-update/releases/latest/download/rpmrepo-update-linux-arm64 -o rpmrepo-update
+curl -fL https://github.com/e2llm/rpmrepo-update/releases/latest/download/rpmrepo-update-linux-arm64 -o rpmrepo-update
 chmod +x rpmrepo-update
 sudo mv rpmrepo-update /usr/local/bin/
 
 # macOS (Apple Silicon)
-curl -L https://github.com/e2llm/rpmrepo-update/releases/latest/download/rpmrepo-update-darwin-arm64 -o rpmrepo-update
+curl -fL https://github.com/e2llm/rpmrepo-update/releases/latest/download/rpmrepo-update-darwin-arm64 -o rpmrepo-update
 chmod +x rpmrepo-update
 sudo mv rpmrepo-update /usr/local/bin/
 
@@ -73,7 +59,7 @@ Or download a specific version from [Releases](https://github.com/e2llm/rpmrepo-
 
 ### From Source
 
-Requires Go 1.25+:
+Requires Go 1.26+:
 
 ```bash
 go install github.com/e2llm/rpmrepo-update/cmd/rpmrepo-update@latest
@@ -100,7 +86,7 @@ rpmrepo-update --backend s3 --repo-root s3://packages/myrepo add ./myapp-1.0.0-1
 ### Remove Packages
 
 ```bash
-rpmrepo-update --backend s3 --repo-root s3://packages/myrepo remove myapp-1.0.0-1.el9.x86_64.rpm --delete-files
+rpmrepo-update --backend s3 --repo-root s3://packages/myrepo remove --delete-files myapp-1.0.0-1.el9.x86_64.rpm
 ```
 
 ### Validate Repository
@@ -152,28 +138,30 @@ build-rpm:
   script:
     - dnf install -y rpm-build rpmdevtools
     - rpmbuild -bb myapp.spec
+    - mkdir -p artifacts
+    - cp ~/rpmbuild/RPMS/*/*.rpm artifacts/
   artifacts:
     paths:
-      - ~/rpmbuild/RPMS/**/*.rpm
+      - artifacts/*.rpm
 
 publish-yum:
   stage: publish
+  resource_group: packages-myapp-el9-x86_64
   image: alpine:latest
   needs:
     - build-rpm
   variables:
     REPO_ROOT: "s3://packages/myapp/el9/x86_64"
+    AWS_REGION: us-east-1
   before_script:
     - apk add --no-cache curl
-    - curl -L https://github.com/e2llm/rpmrepo-update/releases/latest/download/rpmrepo-update-linux-amd64 -o /usr/local/bin/rpmrepo-update
+    - curl -fL https://github.com/e2llm/rpmrepo-update/releases/latest/download/rpmrepo-update-linux-amd64 -o /usr/local/bin/rpmrepo-update
     - chmod +x /usr/local/bin/rpmrepo-update
   script:
     - |
-      for rpm in ~/rpmbuild/RPMS/**/*.rpm; do
-        /usr/local/bin/rpmrepo-update --backend s3 \
-          --repo-root "$REPO_ROOT" \
-          add "$rpm" --replace-existing
-      done
+      /usr/local/bin/rpmrepo-update --backend s3 \
+        --repo-root "$REPO_ROOT" \
+        add --replace-existing artifacts/*.rpm
   rules:
     - if: '$CI_COMMIT_TAG =~ /^v[0-9]+/'
 ```
@@ -182,29 +170,33 @@ publish-yum:
 
 ```yaml
 publish-rpm:
+  concurrency:
+    group: packages-myapp-el9-x86_64
+    queue: max
   runs-on: ubuntu-latest
   steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
 
     - name: Download RPM artifact
-      uses: actions/download-artifact@v4
+      uses: actions/download-artifact@v8
       with:
         name: rpm-package
 
     - name: Install rpmrepo-update
       run: |
-        curl -L https://github.com/e2llm/rpmrepo-update/releases/latest/download/rpmrepo-update-linux-amd64 -o /usr/local/bin/rpmrepo-update
+        curl -fL https://github.com/e2llm/rpmrepo-update/releases/latest/download/rpmrepo-update-linux-amd64 -o /usr/local/bin/rpmrepo-update
         chmod +x /usr/local/bin/rpmrepo-update
 
     - name: Publish to YUM repo
       env:
+        AWS_REGION: us-east-1
         AWS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY }}
         AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_KEY }}
       run: |
         /usr/local/bin/rpmrepo-update --backend s3 \
           --s3-endpoint https://s3.example.com \
           --repo-root s3://packages/myapp/el9/x86_64 \
-          add ./*.rpm --replace-existing
+          add --replace-existing ./*.rpm
 ```
 
 ### Client Configuration
@@ -230,6 +222,7 @@ dnf install myapp
 Works with AWS S3 and S3-compatible storage (MinIO, etc.):
 
 ```bash
+export AWS_REGION=us-east-1
 export AWS_ACCESS_KEY_ID=your-key
 export AWS_SECRET_ACCESS_KEY=your-secret
 
@@ -245,26 +238,11 @@ rpmrepo-update --backend s3 \
   add package.rpm
 ```
 
-## Atomicity & Conflict Handling
+## Publication and concurrency
 
-### What is atomic:
-- Single package add/remove — metadata update is atomic via S3 ETag
-- `repomd.xml` is written last, after all other files
+The updater publishes checksum-named core metadata before replacing `repomd.xml`. On S3, an update uses the ETag of the manifest it read. RPM uploads, detached signatures and deletion of old metadata use separate requests. Serialize jobs that write to the same repository. After a failed publication, check the repository before retrying.
 
-### Conflict detection:
-- Uses S3 ETag (If-Match) for optimistic locking
-- Parallel updates to same repo will fail-fast with conflict error
-- Safe to retry — no partial state
-
-### Recommended CI pattern for high concurrency:
-
-```bash
-rpmrepo-update --backend s3 --repo-root s3://bucket/repo add pkg.rpm || {
-  echo "Conflict detected, retrying..."
-  sleep $((RANDOM % 5))
-  rpmrepo-update --backend s3 --repo-root s3://bucket/repo add pkg.rpm
-}
-```
+The supported core format is gzip-compressed XML with SHA-256 or SHA-512 checksums. The `check` command verifies core metadata checksums and sizes and checks RPM paths in populated repositories. RPM payload digests and GPG signatures need separate verification.
 
 ## GPG Signing
 
@@ -284,6 +262,8 @@ rpmrepo-update \
 
 ## Command Reference
 
+Place global options before the command, and command options before the first package name.
+
 ### Global Flags
 
 | Flag | Description |
@@ -291,7 +271,7 @@ rpmrepo-update \
 | `--backend` | Backend type: `fs` (filesystem) or `s3` |
 | `--repo-root` | Repository root path or S3 URI |
 | `--s3-endpoint` | Custom S3 endpoint URL (for MinIO, etc.) |
-| `--s3-region` | S3 region (default: `AWS_REGION` env or `us-east-1`) |
+| `--s3-region` | S3 region (defaults to AWS SDK configuration) |
 | `--s3-disable-etag` | Disable ETag-based conflict detection (for R2, etc.) |
 | `--log-level` | Log level: `error`, `info`, `debug` |
 | `--output` | Output format: `text`, `json` |
@@ -304,30 +284,30 @@ rpmrepo-update \
 #### `init`
 Create an empty repository.
 ```bash
-rpmrepo-update init [--checksum sha256|sha512] [--force]
+rpmrepo-update --repo-root /path/to/repo init [--checksum sha256|sha512] [--force]
 ```
 
 #### `add`
 Add RPM packages to the repository.
 ```bash
-rpmrepo-update add <rpm-files...> [--replace-existing] [--dry-run] [--dest-prefix path]
+rpmrepo-update --repo-root /path/to/repo add [--replace-existing] [--dry-run] [--dest-prefix path] <rpm-files...>
 ```
 
 #### `remove`
 Remove packages from the repository.
 ```bash
-rpmrepo-update remove <identifiers...> [--by-nevra] [--delete-files] [--dry-run]
+rpmrepo-update --repo-root /path/to/repo remove [--by-nevra] [--delete-files] [--dry-run] <identifiers...>
 ```
 
 #### `check`
 Validate repository integrity.
 ```bash
-rpmrepo-update check [--output json]
+rpmrepo-update --repo-root /path/to/repo --output json check
 ```
 
 ## Requirements
 
-- Go 1.25 or later
+- Go 1.26 or later
 - For GPG signing: `gpg` command available in PATH
 - For RPM re-signing: `rpmsign` command available in PATH
 

@@ -51,17 +51,18 @@ func (r *Repo) RemoveRPMs(ctx context.Context, identifiers []string, byNEVRA boo
 		kept = append(kept, p)
 	}
 
-	if deleteFiles && !dryRun {
-		for _, path := range deletePaths {
-			if err := r.backend.DeleteFile(ctx, path); err != nil {
-				return fmt.Errorf("delete %s: %w", path, err)
-			}
-		}
-	}
-
-	now := time.Now().UTC()
 	if dryRun {
 		return nil
 	}
-	return r.writeMetadata(ctx, md, kept, checksumAlg, now)
+	if err := r.writeMetadata(ctx, md, kept, checksumAlg, time.Now().UTC()); err != nil {
+		return err
+	}
+	if deleteFiles {
+		for _, path := range deletePaths {
+			if err := r.backend.DeleteFile(ctx, path); err != nil {
+				return fmt.Errorf("metadata published, delete %s: %w", path, err)
+			}
+		}
+	}
+	return nil
 }

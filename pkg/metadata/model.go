@@ -266,6 +266,28 @@ type primaryFormat struct {
 	Obsoletes   []depEntry   `xml:"rpm:obsoletes>rpm:entry,omitempty"`
 }
 
+// encoding/xml resolves a prefix to its namespace URI on input. Keep the
+// conventional rpm: prefix on output for YUM/DNF readers.
+func (f *primaryFormat) UnmarshalXML(decoder *xml.Decoder, start xml.StartElement) error {
+	var decoded struct {
+		License     string       `xml:"http://linux.duke.edu/metadata/rpm license,omitempty"`
+		Vendor      string       `xml:"http://linux.duke.edu/metadata/rpm vendor,omitempty"`
+		Group       string       `xml:"http://linux.duke.edu/metadata/rpm group,omitempty"`
+		BuildHost   string       `xml:"http://linux.duke.edu/metadata/rpm buildhost,omitempty"`
+		SourceRPM   string       `xml:"http://linux.duke.edu/metadata/rpm sourcerpm,omitempty"`
+		HeaderRange *headerRange `xml:"http://linux.duke.edu/metadata/rpm header-range,omitempty"`
+		Provides    []depEntry   `xml:"http://linux.duke.edu/metadata/rpm provides>entry,omitempty"`
+		Requires    []depEntry   `xml:"http://linux.duke.edu/metadata/rpm requires>entry,omitempty"`
+		Conflicts   []depEntry   `xml:"http://linux.duke.edu/metadata/rpm conflicts>entry,omitempty"`
+		Obsoletes   []depEntry   `xml:"http://linux.duke.edu/metadata/rpm obsoletes>entry,omitempty"`
+	}
+	if err := decoder.DecodeElement(&decoded, &start); err != nil {
+		return err
+	}
+	*f = primaryFormat(decoded)
+	return nil
+}
+
 type headerRange struct {
 	Start int `xml:"start,attr"`
 	End   int `xml:"end,attr"`

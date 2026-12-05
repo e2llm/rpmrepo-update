@@ -2,28 +2,29 @@ package inspector
 
 import (
 	"os"
+	"slices"
 	"testing"
 	"time"
 
-	"github.com/cavaliergopher/rpm"
+	"github.com/sassoftware/go-rpmutils"
 
 	"github.com/e2llm/rpmrepo-update/pkg/metadata"
 )
 
 func TestDepFlagsToString(t *testing.T) {
 	tests := []struct {
-		flags   int
+		flags   uint32
 		want    string
 		wantPre bool
 	}{
 		{0, "", false},
-		{rpm.DepFlagEqual, "EQ", false},
-		{rpm.DepFlagLesser, "LT", false},
-		{rpm.DepFlagGreater, "GT", false},
-		{rpm.DepFlagLesserOrEqual, "LE", false},
-		{rpm.DepFlagGreaterOrEqual, "GE", false},
-		{rpm.DepFlagPrereq, "", true},
-		{rpm.DepFlagEqual | rpm.DepFlagPrereq, "EQ", true},
+		{rpmutils.RPMSENSE_EQUAL, "EQ", false},
+		{rpmutils.RPMSENSE_LESS, "LT", false},
+		{rpmutils.RPMSENSE_GREATER, "GT", false},
+		{rpmutils.RPMSENSE_LESS | rpmutils.RPMSENSE_EQUAL, "LE", false},
+		{rpmutils.RPMSENSE_GREATER | rpmutils.RPMSENSE_EQUAL, "GE", false},
+		{rpmutils.RPMSENSE_PREREQ, "", true},
+		{rpmutils.RPMSENSE_EQUAL | rpmutils.RPMSENSE_PREREQ, "EQ", true},
 	}
 
 	for _, tt := range tests {
@@ -37,54 +38,33 @@ func TestDepFlagsToString(t *testing.T) {
 	}
 }
 
-func TestMinLen(t *testing.T) {
-	tests := []struct {
-		a, b, c int
-		want    int
-	}{
-		{1, 2, 3, 1},
-		{3, 2, 1, 1},
-		{2, 1, 3, 1},
-		{5, 5, 5, 5},
-		{0, 10, 20, 0},
-		{100, 50, 75, 50},
+func TestInspectRPM(t *testing.T) {
+	const path = "../../testdata/rpmrepo-fixture-1.0-1.noarch.rpm"
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	for _, tt := range tests {
-		got := minLen(tt.a, tt.b, tt.c)
-		if got != tt.want {
-			t.Errorf("minLen(%d, %d, %d) = %d, want %d", tt.a, tt.b, tt.c, got, tt.want)
-		}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestFilesFromRPMEmpty(t *testing.T) {
-	files := filesFromRPM(nil)
-	if files != nil {
-		t.Errorf("filesFromRPM(nil) = %v, want nil", files)
+	pkg, err := InspectRPM(path, data, info, "sha256", "packages/fixture.rpm")
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestDepsFromRPMEmpty(t *testing.T) {
-	deps := depsFromRPM(nil)
-	if deps != nil {
-		t.Errorf("depsFromRPM(nil) = %v, want nil", deps)
+	if pkg.NEVRA() != "rpmrepo-fixture-1.0-1.noarch" || pkg.License != "MIT" ||
+		pkg.SizePackage != uint64(len(data)) || pkg.Location != "packages/fixture.rpm" ||
+		pkg.HeaderStart <= 0 || pkg.HeaderEnd <= pkg.HeaderStart || pkg.HeaderEnd >= len(data) {
+		t.Fatalf("unexpected package metadata: %+v", pkg)
 	}
-}
-
-func TestDepsFromRPM(t *testing.T) {
-	// Test with empty slice
-	deps := depsFromRPM([]rpm.Dependency{})
-	if len(deps) != 0 {
-		t.Errorf("depsFromRPM([]) = %v, want empty slice", deps)
+	wantRequire := metadata.Relation{Name: "rpmrepo-runtime", Flags: "GE", Epoch: 2, Ver: "3.4", Rel: "5"}
+	wantProvide := metadata.Relation{Name: "rpmrepo-virtual", Flags: "EQ", Epoch: 1, Ver: "2.0", Rel: "3"}
+	if !slices.Contains(pkg.Requires, wantRequire) || !slices.Contains(pkg.Provides, wantProvide) {
+		t.Fatalf("requires %v, provides %v", pkg.Requires, pkg.Provides)
 	}
-}
-
-func TestFilesFromRPM(t *testing.T) {
-	// Test with empty slice
-	files := filesFromRPM([]rpm.FileInfo{})
-	if len(files) != 0 {
-		t.Errorf("filesFromRPM([]) = %v, want empty slice", files)
+	if !slices.Contains(pkg.Files, metadata.File{Type: "dir", Path: "/usr/share/rpmrepo-fixture"}) ||
+		len(pkg.Changelogs) != 1 || pkg.Changelogs[0].Text != "- Add the fixture." {
+		t.Fatalf("files %v, changelogs %v", pkg.Files, pkg.Changelogs)
 	}
 }
 
@@ -122,6 +102,3 @@ func (m mockFileInfo) Mode() os.FileMode  { return 0o644 }
 func (m mockFileInfo) ModTime() time.Time { return time.Now() }
 func (m mockFileInfo) IsDir() bool        { return false }
 func (m mockFileInfo) Sys() interface{}   { return nil }
-
-// Ensure Package type is correctly used (compile-time check)
-var _ metadata.Package

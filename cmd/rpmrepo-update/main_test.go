@@ -7,25 +7,7 @@ import (
 	"testing"
 )
 
-func findTestRPM(t *testing.T) string {
-	t.Helper()
-	candidates := []string{
-		"/var/cache/PackageKit/10/metadata/epel-10-x86_64/packages",
-		"/var/cache/dnf",
-	}
-	for _, dir := range candidates {
-		matches, _ := filepath.Glob(filepath.Join(dir, "*.rpm"))
-		if len(matches) > 0 {
-			return matches[0]
-		}
-		matches, _ = filepath.Glob(filepath.Join(dir, "*", "*.rpm"))
-		if len(matches) > 0 {
-			return matches[0]
-		}
-	}
-	t.Skip("no RPM files found on system for integration test")
-	return ""
-}
+const testRPM = "../../testdata/rpmrepo-fixture-1.0-1.noarch.rpm"
 
 func TestRunVersion(t *testing.T) {
 	err := run(context.Background(), []string{"--version"})
@@ -94,7 +76,7 @@ func TestRunCheckJSON(t *testing.T) {
 }
 
 func TestRunAddRemoveCycle(t *testing.T) {
-	rpmPath := findTestRPM(t)
+	rpmPath := testRPM
 	dir := t.TempDir()
 
 	if err := run(context.Background(), []string{"--repo-root", dir, "init"}); err != nil {
@@ -117,7 +99,7 @@ func TestRunAddRemoveCycle(t *testing.T) {
 }
 
 func TestRunAddDryRun(t *testing.T) {
-	rpmPath := findTestRPM(t)
+	rpmPath := testRPM
 	dir := t.TempDir()
 
 	if err := run(context.Background(), []string{"--repo-root", dir, "init"}); err != nil {
@@ -135,7 +117,7 @@ func TestRunAddDryRun(t *testing.T) {
 }
 
 func TestRunRemoveDryRun(t *testing.T) {
-	rpmPath := findTestRPM(t)
+	rpmPath := testRPM
 	dir := t.TempDir()
 
 	if err := run(context.Background(), []string{"--repo-root", dir, "init"}); err != nil {
@@ -194,7 +176,7 @@ func TestRunInvalidLogLevel(t *testing.T) {
 }
 
 func TestRunInvalidOnDuplicate(t *testing.T) {
-	rpmPath := findTestRPM(t)
+	rpmPath := testRPM
 	dir := t.TempDir()
 
 	if err := run(context.Background(), []string{"--repo-root", dir, "init"}); err != nil {

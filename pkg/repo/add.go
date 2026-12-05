@@ -49,16 +49,16 @@ func (r *Repo) AddRPMs(ctx context.Context, rpmPaths []string, replaceExisting b
 		if r.DestPrefix != "" {
 			destRel = filepath.ToSlash(filepath.Join(r.DestPrefix, destRel))
 		}
-		pkgMeta, err := inspector.InspectRPM(path, data, info, checksumAlg, destRel)
-		if err != nil {
-			return err
-		}
 		if signRPMs && !dryRun {
 			signed, err := r.signRPM(ctx, data, r.GPGKey)
 			if err != nil {
 				return fmt.Errorf("sign rpm %s: %w", path, err)
 			}
 			data = signed
+		}
+		pkgMeta, err := inspector.InspectRPM(path, data, info, checksumAlg, destRel)
+		if err != nil {
+			return err
 		}
 
 		key := pkgMeta.NEVRA()

@@ -4,145 +4,159 @@ import (
 	"bytes"
 	"fmt"
 	"io/fs"
+	"strconv"
+	"strings"
+	"syscall"
 
-	"github.com/cavaliergopher/rpm"
+	"github.com/sassoftware/go-rpmutils"
 
 	"github.com/e2llm/rpmrepo-update/pkg/metadata"
 )
 
-// InspectRPM parses RPM data and builds metadata.Package describing it.
+// InspectRPM reads the RPM headers and hashes the exact bytes to be published.
 func InspectRPM(rpmPath string, rpmData []byte, info fs.FileInfo, checksumAlg, destRelPath string) (metadata.Package, error) {
-	pkg, err := rpm.Read(bytes.NewReader(rpmData))
+	h, err := rpmutils.ReadHeader(bytes.NewReader(rpmData))
 	if err != nil {
 		return metadata.Package{}, fmt.Errorf("parse rpm %s: %w", rpmPath, err)
 	}
-
+	nevra, err := h.GetNEVRA()
+	if err != nil {
+		return metadata.Package{}, fmt.Errorf("read NEVRA from %s: %w", rpmPath, err)
+	}
+	epoch, err := strconv.Atoi(nevra.Epoch)
+	if err != nil {
+		return metadata.Package{}, fmt.Errorf("read epoch from %s: %w", rpmPath, err)
+	}
 	pkgID, err := metadata.ComputeChecksum(rpmData, checksumAlg)
 	if err != nil {
 		return metadata.Package{}, fmt.Errorf("checksum rpm %s: %w", rpmPath, err)
 	}
-
-	start, end := pkg.HeaderRange()
-	infoSize := uint64(info.Size())
-	buildTime := pkg.BuildTime().Unix()
-	fileTime := info.ModTime().Unix()
-	group := ""
-	if g := pkg.Groups(); len(g) > 0 {
-		group = g[0]
-	}
-
+	headerRange := h.GetRange()
 	out := metadata.Package{
-		Name:          pkg.Name(),
-		Arch:          pkg.Architecture(),
-		Epoch:         pkg.Epoch(),
-		Version:       pkg.Version(),
-		Release:       pkg.Release(),
-		Summary:       pkg.Summary(),
-		Description:   pkg.Description(),
-		License:       pkg.License(),
-		Vendor:        pkg.Vendor(),
-		Group:         group,
-		BuildHost:     pkg.BuildHost(),
-		SourceRPM:     pkg.SourceRPM(),
-		URL:           pkg.URL(),
-		Packager:      pkg.Packager(),
-		TimeBuild:     buildTime,
-		TimeFile:      fileTime,
-		SizePackage:   infoSize,
-		SizeInstalled: pkg.Size(),
-		SizeArchive:   pkg.ArchiveSize(),
-		Location:      destRelPath,
-		PkgID:         pkgID,
-		ChecksumType:  checksumAlg,
-		HeaderStart:   start,
-		HeaderEnd:     end,
-		Provides:      depsFromRPM(pkg.Provides()),
-		Requires:      depsFromRPM(pkg.Requires()),
-		Conflicts:     depsFromRPM(pkg.Conflicts()),
-		Obsoletes:     depsFromRPM(pkg.Obsoletes()),
+		Name:         nevra.Name,
+		Arch:         nevra.Arch,
+		Epoch:        epoch,
+		Version:      nevra.Version,
+		Release:      nevra.Release,
+		TimeFile:     info.ModTime().Unix(),
+		SizePackage:  uint64(len(rpmData)),
+		Location:     destRelPath,
+		PkgID:        pkgID,
+		ChecksumType: checksumAlg,
+		HeaderStart:  headerRange.Start,
+		HeaderEnd:    headerRange.End,
 	}
 
-	out.Files = filesFromRPM(pkg.Files())
-	out.Changelogs = changelogsFromRPM(pkg)
+	// These descriptive tags are optional. Summaries and descriptions can contain
+	// several translations, which the repository has historically joined with newlines.
+	summary, _ := h.GetStrings(rpmutils.SUMMARY)
+	description, _ := h.GetStrings(rpmutils.DESCRIPTION)
+	out.Summary = strings.Join(summary, "\n")
+	out.Description = strings.Join(description, "\n")
+	out.License, _ = h.GetString(rpmutils.LICENSE)
+	out.Vendor, _ = h.GetString(rpmutils.VENDOR)
+	if groups, _ := h.GetStrings(rpmutils.GROUP); len(groups) > 0 {
+		out.Group = groups[0]
+	}
+	out.BuildHost, _ = h.GetString(rpmutils.BUILDHOST)
+	out.SourceRPM, _ = h.GetString(rpmutils.SOURCERPM)
+	out.URL, _ = h.GetString(rpmutils.URL)
+	out.Packager, _ = h.GetString(rpmutils.PACKAGER)
+	buildTime, _ := h.GetUint32(rpmutils.BUILDTIME)
+	out.TimeBuild = int64(buildTime)
+	out.SizeInstalled, _ = h.GetUint64Fallback(rpmutils.SIZE, rpmutils.LONGSIZE)
+	out.SizeArchive, _ = h.GetUint64Fallback(rpmutils.SIG_PAYLOADSIZE, rpmutils.SIG_LONGARCHIVESIZE)
+	if out.SizeArchive == 0 {
+		out.SizeArchive, _ = h.GetUint64(rpmutils.ARCHIVESIZE)
+	}
+
+	for _, group := range []struct {
+		dest                   *[]metadata.Relation
+		names, flags, versions int
+	}{
+		{&out.Provides, rpmutils.PROVIDENAME, rpmutils.PROVIDEFLAGS, rpmutils.PROVIDEVERSION},
+		{&out.Requires, rpmutils.REQUIRENAME, rpmutils.REQUIREFLAGS, rpmutils.REQUIREVERSION},
+		{&out.Conflicts, rpmutils.CONFLICTNAME, rpmutils.CONFLICTFLAGS, rpmutils.CONFLICTVERSION},
+		{&out.Obsoletes, rpmutils.OBSOLETENAME, rpmutils.OBSOLETEFLAGS, rpmutils.OBSOLETEVERSION},
+	} {
+		*group.dest, err = readRelations(h, group.names, group.flags, group.versions)
+		if err != nil {
+			return metadata.Package{}, fmt.Errorf("read dependency tags from %s: %w", rpmPath, err)
+		}
+	}
+	files, err := h.GetFiles()
+	if err != nil {
+		return metadata.Package{}, fmt.Errorf("read files from %s: %w", rpmPath, err)
+	}
+	for _, f := range files {
+		entry := metadata.File{Path: f.Name()}
+		if f.Flags()&rpmutils.RPMFILE_GHOST != 0 {
+			entry.Type = "ghost"
+		} else if f.Mode()&syscall.S_IFMT == syscall.S_IFDIR {
+			entry.Type = "dir"
+		}
+		out.Files = append(out.Files, entry)
+	}
+	times, _ := h.GetUint32s(rpmutils.CHANGELOGTIME)
+	names, _ := h.GetStrings(rpmutils.CHANGELOGNAME)
+	texts, _ := h.GetStrings(rpmutils.CHANGELOGTEXT)
+	for i := range min(len(times), len(names), len(texts)) {
+		out.Changelogs = append(out.Changelogs, metadata.Changelog{Author: names[i], Date: int64(times[i]), Text: texts[i]})
+	}
 	return out, nil
 }
 
-func depsFromRPM(deps []rpm.Dependency) []metadata.Relation {
-	var out []metadata.Relation
-	for _, d := range deps {
-		flags, pre := depFlagsToString(d.Flags())
-		out = append(out, metadata.Relation{
-			Name:  d.Name(),
-			Flags: flags,
-			Epoch: d.Epoch(),
-			Ver:   d.Version(),
-			Rel:   d.Release(),
-			Pre:   pre,
-		})
+func readRelations(h *rpmutils.RpmHeader, nameTag, flagsTag, versionTag int) ([]metadata.Relation, error) {
+	if !h.HasTag(nameTag) {
+		return nil, nil
 	}
-	return out
-}
-
-func filesFromRPM(files []rpm.FileInfo) []metadata.File {
-	var out []metadata.File
-	for _, f := range files {
-		ftype := ""
-		if f.Flags()&rpm.FileFlagGhost != 0 {
-			ftype = "ghost"
-		} else if f.IsDir() {
-			ftype = "dir"
+	names, err := h.GetStrings(nameTag)
+	if err != nil {
+		return nil, err
+	}
+	flags, err := h.GetUint32s(flagsTag)
+	if err != nil {
+		return nil, err
+	}
+	versions, err := h.GetStrings(versionTag)
+	if err != nil {
+		return nil, err
+	}
+	if len(names) != len(flags) || len(names) != len(versions) {
+		return nil, fmt.Errorf("inconsistent lengths for dependency tags %d, %d, %d", nameTag, flagsTag, versionTag)
+	}
+	relations := make([]metadata.Relation, len(names))
+	for i, name := range names {
+		version := versions[i]
+		var epoch int
+		if e, rest, ok := strings.Cut(version, ":"); ok {
+			epoch, err = strconv.Atoi(e)
+			if err != nil {
+				return nil, fmt.Errorf("dependency %s epoch: %w", name, err)
+			}
+			version = rest
 		}
-		out = append(out, metadata.File{
-			Path: f.Name(),
-			Type: ftype,
-		})
+		ver, rel, _ := strings.Cut(version, "-")
+		comparison, pre := depFlagsToString(flags[i])
+		relations[i] = metadata.Relation{Name: name, Flags: comparison, Epoch: epoch, Ver: ver, Rel: rel, Pre: pre}
 	}
-	return out
+	return relations, nil
 }
 
-func changelogsFromRPM(pkg *rpm.Package) []metadata.Changelog {
-	// Changelog fields use tag IDs 1080/1081/1082.
-	times := pkg.Header.GetTag(1080).Int64Slice()
-	names := pkg.Header.GetTag(1081).StringSlice()
-	texts := pkg.Header.GetTag(1082).StringSlice()
-	n := minLen(len(times), len(names), len(texts))
-	entries := make([]metadata.Changelog, 0, n)
-	for i := 0; i < n; i++ {
-		entries = append(entries, metadata.Changelog{
-			Author: names[i],
-			Date:   times[i],
-			Text:   texts[i],
-		})
-	}
-	return entries
-}
-
-func depFlagsToString(flags int) (string, bool) {
-	pre := flags&rpm.DepFlagPrereq != 0
-	switch {
-	case flags&rpm.DepFlagLesserOrEqual == rpm.DepFlagLesserOrEqual:
+func depFlagsToString(flags uint32) (string, bool) {
+	pre := flags&rpmutils.RPMSENSE_PREREQ != 0
+	switch flags & (rpmutils.RPMSENSE_LESS | rpmutils.RPMSENSE_GREATER | rpmutils.RPMSENSE_EQUAL) {
+	case rpmutils.RPMSENSE_LESS | rpmutils.RPMSENSE_EQUAL:
 		return "LE", pre
-	case flags&rpm.DepFlagGreaterOrEqual == rpm.DepFlagGreaterOrEqual:
+	case rpmutils.RPMSENSE_GREATER | rpmutils.RPMSENSE_EQUAL:
 		return "GE", pre
-	case flags&rpm.DepFlagLesser == rpm.DepFlagLesser:
+	case rpmutils.RPMSENSE_LESS:
 		return "LT", pre
-	case flags&rpm.DepFlagGreater == rpm.DepFlagGreater:
+	case rpmutils.RPMSENSE_GREATER:
 		return "GT", pre
-	case flags&rpm.DepFlagEqual == rpm.DepFlagEqual:
+	case rpmutils.RPMSENSE_EQUAL:
 		return "EQ", pre
 	default:
 		return "", pre
 	}
-}
-
-// minLen returns the minimum of three integers.
-// Using a dedicated function instead of builtin min() for clarity with slice lengths.
-func minLen(a, b, c int) int {
-	if a <= b && a <= c {
-		return a
-	}
-	if b <= c {
-		return b
-	}
-	return c
 }

@@ -15,6 +15,13 @@ func (r *Repo) loadPackages(ctx context.Context) (metadata.RepoMD, []metadata.Pa
 	if err != nil {
 		return metadata.RepoMD{}, nil, "", fmt.Errorf("load repomd.xml: %w", err)
 	}
+	if !r.AllowUnknown {
+		for _, entry := range md.Data {
+			if unknownMetadataType(entry.Type) {
+				return metadata.RepoMD{}, nil, "", fmt.Errorf("unknown metadata type %q in repomd.xml", entry.Type)
+			}
+		}
+	}
 	primaryData, filelistsData, otherData := metadata.GetCoreData(md)
 	if primaryData == nil || filelistsData == nil || otherData == nil {
 		return metadata.RepoMD{}, nil, "", fmt.Errorf("repo missing core metadata (primary/filelists/other)")
@@ -61,7 +68,7 @@ func (r *Repo) writeMetadata(ctx context.Context, md metadata.RepoMD, pkgs []met
 	if err != nil {
 		return fmt.Errorf("build core metadata: %w", err)
 	}
-	newRepoMD, warnings := assembleRepoMD(md, coreFiles, checksumAlg, now, r.AllowUnknown)
+	newRepoMD, warnings := assembleRepoMD(md, coreFiles, checksumAlg, now)
 	repomdBytes, err := metadata.MarshalRepoMD(newRepoMD)
 	if err != nil {
 		return fmt.Errorf("marshal repomd.xml: %w", err)
@@ -129,54 +136,24 @@ type RepomdValidator interface {
 	CheckRepomdUnchanged(ctx context.Context) error
 }
 
-func assembleRepoMD(old metadata.RepoMD, core []metadata.CoreFile, checksumAlg string, now time.Time, allowUnknown bool) (metadata.RepoMD, []string) {
-	newMD := metadata.RepoMD{
-		Xmlns:    old.Xmlns,
-		Revision: fmt.Sprintf("%d", now.Unix()),
+func unknownMetadataType(t string) bool {
+	switch t {
+	case "primary", "filelists", "other", "modules", "prestodelta":
+		return false
 	}
-	if newMD.Xmlns == "" {
-		newMD.Xmlns = metadata.RepoNamespace
-	}
+	return true
+}
 
-	unknownTypes := make(map[string]struct{})
-	for _, d := range old.Data {
-		switch d.Type {
-		case "primary", "filelists", "other", "prestodelta":
-			continue
-		case "modules":
-			newMD.Data = append(newMD.Data, d)
-		default:
-			if allowUnknown {
-				newMD.Data = append(newMD.Data, d)
-				unknownTypes[d.Type] = struct{}{}
-			} else {
-				unknownTypes[d.Type] = struct{}{}
-			}
-		}
-	}
-
-	for _, cf := range core {
-		alg := checksumAlg
-		if alg == "" {
-			alg = "sha256"
-		}
-		openChecksum := cf.OpenChecksum
-		newMD.Data = append(newMD.Data, metadata.RepoData{
-			Type:         cf.Type,
-			Checksum:     metadata.Checksum{Type: alg, Value: cf.Checksum},
-			OpenChecksum: &metadata.Checksum{Type: alg, Value: openChecksum},
-			Location:     metadata.Location{Href: cf.Path},
-			Timestamp:    cf.Timestamp,
-			Size:         cf.Size,
-			OpenSize:     cf.OpenSize,
-		})
-	}
-
+func assembleRepoMD(old metadata.RepoMD, core []metadata.CoreFile, checksumAlg string, now time.Time) (metadata.RepoMD, []string) {
+	seen := make(map[string]bool)
 	var warnings []string
-	for t := range unknownTypes {
-		warnings = append(warnings, fmt.Sprintf("preserving unknown metadata type '%s' from repomd.xml; checksum not verified", t))
+	for _, d := range old.Data {
+		if unknownMetadataType(d.Type) && !seen[d.Type] {
+			warnings = append(warnings, fmt.Sprintf("preserving unknown metadata type '%s' from repomd.xml; checksum not verified", d.Type))
+			seen[d.Type] = true
+		}
 	}
-	return newMD, warnings
+	return metadata.UpdateRepoMDWithCore(old, core, checksumAlg, now), warnings
 }
 
 func normalizeChecksum(alg string) string {
