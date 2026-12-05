@@ -1,12 +1,14 @@
 # Changelog
 
-## Unreleased
+## v1.3.2
 
-- Build releases with Go 1.27.x. The minimum source toolchain is Go 1.26.
-- Update the AWS SDK and S3 transfer manager. Use go-rpmutils v0.5.0 for RPM headers, removing the deprecated OpenPGP implementation from the dependency graph.
-- Preserve RPM dependency relations and header fields when rewriting core metadata. Compute signed RPM sizes, checksums and header ranges from the published bytes.
-- Reject unknown metadata before writing in strict mode. Delete removed RPMs after the updated metadata has been published.
-- Exercise real RPMs in the CLI and repository tests. Verify module checksums in CI, gate on govulncheck and Trivy, and generate SHA256SUMS for release binaries.
+- Preserve requirements, provides, conflicts, obsoletes and RPM header fields for existing packages when adding or removing another package.
+- Compute each re-signed RPM’s size, checksum and header range from the bytes published to the repository.
+- Reject unknown metadata before writing in strict mode. Publish the updated manifest before deleting removed RPMs.
+- Update the AWS S3 SDK and transfer manager. Read RPM headers with go-rpmutils v0.5.0, removing the deprecated OpenPGP dependency. Source builds require Go 1.26 or later. Release binaries are built with Go 1.27.x.
+- Include `SHA256SUMS` with the five Linux, macOS and Windows binaries. Both vulnerability scans and the real-RPM regression tests run in CI.
+
+**Upgrading existing repositories.** If an earlier update dropped dependency fields, regenerate the affected metadata from the original RPMs. The fix preserves fields present in the index on subsequent updates.
 
 ## v1.3.1
 

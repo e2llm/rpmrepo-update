@@ -29,41 +29,65 @@ Update time and memory scale with the size of the repository metadata and incomi
 
 ## Installation
 
-### Pre-built Binaries (Recommended)
+### Release binaries
 
-Download the latest release:
+v1.3.2 includes binaries for Linux and macOS on amd64 and arm64, and Windows on amd64. Each release includes a `SHA256SUMS` manifest. Run the appropriate example in an empty directory. [Download v1.3.2](https://github.com/e2llm/rpmrepo-update/releases/tag/v1.3.2)
 
-```bash
-# Linux (amd64)
-curl -fL https://github.com/e2llm/rpmrepo-update/releases/latest/download/rpmrepo-update-linux-amd64 -o rpmrepo-update
-chmod +x rpmrepo-update
-sudo mv rpmrepo-update /usr/local/bin/
+**Linux and macOS**
 
-# Linux (arm64)
-curl -fL https://github.com/e2llm/rpmrepo-update/releases/latest/download/rpmrepo-update-linux-arm64 -o rpmrepo-update
-chmod +x rpmrepo-update
-sudo mv rpmrepo-update /usr/local/bin/
-
-# macOS (Apple Silicon)
-curl -fL https://github.com/e2llm/rpmrepo-update/releases/latest/download/rpmrepo-update-darwin-arm64 -o rpmrepo-update
-chmod +x rpmrepo-update
-sudo mv rpmrepo-update /usr/local/bin/
-
-# Windows (amd64) - PowerShell
-Invoke-WebRequest -Uri https://github.com/e2llm/rpmrepo-update/releases/latest/download/rpmrepo-update-windows-amd64.exe -OutFile rpmrepo-update.exe
+```sh
+(
+  set -eu
+  case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64)  asset=rpmrepo-update-linux-amd64 ;;
+    Linux-aarch64|Linux-arm64) asset=rpmrepo-update-linux-arm64 ;;
+    Darwin-x86_64) asset=rpmrepo-update-darwin-amd64 ;;
+    Darwin-arm64)  asset=rpmrepo-update-darwin-arm64 ;;
+    *) echo "No release binary for this platform" >&2; exit 1 ;;
+  esac
+  base=https://github.com/e2llm/rpmrepo-update/releases/download/v1.3.2
+  curl -fLO "$base/$asset"
+  curl -fLO "$base/SHA256SUMS"
+  awk -v name="$asset" '$2 == name { print; count++ } END { exit (count != 1) }' SHA256SUMS > selected.sha256
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum -c selected.sha256
+  else
+    shasum -a 256 -c selected.sha256
+  fi
+  sudo mkdir -p /usr/local/bin
+  sudo install -m 0755 "$asset" /usr/local/bin/rpmrepo-update
+  /usr/local/bin/rpmrepo-update --version
+)
 ```
 
-> **Note**: On Windows, `--sign-rpms` is not available (requires `rpmsign`). `--sign-repodata` requires GPG4Win.
+**Windows PowerShell**
 
-Or download a specific version from [Releases](https://github.com/e2llm/rpmrepo-update/releases).
-
-### From Source
-
-Requires Go 1.26+:
-
-```bash
-go install github.com/e2llm/rpmrepo-update/cmd/rpmrepo-update@latest
+```powershell
+$ErrorActionPreference = 'Stop'
+$base = 'https://github.com/e2llm/rpmrepo-update/releases/download/v1.3.2'
+$asset = 'rpmrepo-update-windows-amd64.exe'
+Invoke-WebRequest "$base/$asset" -OutFile $asset
+Invoke-WebRequest "$base/SHA256SUMS" -OutFile SHA256SUMS
+$entry = Get-Content SHA256SUMS | Where-Object { ($_ -split '\s+')[-1] -eq $asset }
+if (!$entry -or (Get-FileHash $asset -Algorithm SHA256).Hash -ne ($entry -split '\s+')[0]) {
+    throw "Checksum verification failed for $asset"
+}
+& ".\$asset" --version
 ```
+
+The release binary prints `v1.3.2`. On Windows, repository signing requires GPG4Win. RPM re-signing requires `rpmsign` on a supported Unix host.
+
+### From source
+
+Use Go 1.26 or later to install the tagged public module.
+
+```sh
+go install github.com/e2llm/rpmrepo-update/cmd/rpmrepo-update@v1.3.2
+```
+
+### Upgrading existing repositories
+
+v1.3.2 preserves RPM requirements and provides when another package is added or removed. If earlier updates already dropped dependency fields, regenerate the affected metadata from the original RPMs. [Full release notes](CHANGELOG.md#v132)
 
 ## Quick Start
 
@@ -155,8 +179,14 @@ publish-yum:
     AWS_REGION: us-east-1
   before_script:
     - apk add --no-cache curl
-    - curl -fL https://github.com/e2llm/rpmrepo-update/releases/latest/download/rpmrepo-update-linux-amd64 -o /usr/local/bin/rpmrepo-update
-    - chmod +x /usr/local/bin/rpmrepo-update
+    - |
+      base=https://github.com/e2llm/rpmrepo-update/releases/download/v1.3.2
+      asset=rpmrepo-update-linux-amd64
+      curl -fsSLO "$base/$asset"
+      curl -fsSLO "$base/SHA256SUMS"
+      awk -v name="$asset" '$2 == name { print; count++ } END { exit (count != 1) }' SHA256SUMS > selected.sha256
+      sha256sum -c selected.sha256
+      chmod +x "$asset" && mv "$asset" /usr/local/bin/rpmrepo-update
   script:
     - |
       /usr/local/bin/rpmrepo-update --backend s3 \
@@ -184,8 +214,13 @@ publish-rpm:
 
     - name: Install rpmrepo-update
       run: |
-        curl -fL https://github.com/e2llm/rpmrepo-update/releases/latest/download/rpmrepo-update-linux-amd64 -o /usr/local/bin/rpmrepo-update
-        chmod +x /usr/local/bin/rpmrepo-update
+        base=https://github.com/e2llm/rpmrepo-update/releases/download/v1.3.2
+        asset=rpmrepo-update-linux-amd64
+        curl -fsSLO "$base/$asset"
+        curl -fsSLO "$base/SHA256SUMS"
+        awk -v name="$asset" '$2 == name { print; count++ } END { exit (count != 1) }' SHA256SUMS > selected.sha256
+        sha256sum -c selected.sha256
+        sudo install -m 0755 "$asset" /usr/local/bin/rpmrepo-update
 
     - name: Publish to YUM repo
       env:
@@ -307,7 +342,7 @@ rpmrepo-update --repo-root /path/to/repo --output json check
 
 ## Requirements
 
-- Go 1.26 or later
+- Source builds require Go 1.26 or later. Prebuilt binaries run directly.
 - For GPG signing: `gpg` command available in PATH
 - For RPM re-signing: `rpmsign` command available in PATH
 
