@@ -7,9 +7,20 @@ import (
 	"testing"
 )
 
+func newTestFSBackend(t *testing.T, root string) *FSBackend {
+	t.Helper()
+	b := NewFSBackend(root)
+	t.Cleanup(func() {
+		if err := b.Close(); err != nil {
+			t.Errorf("close repository: %v", err)
+		}
+	})
+	return b
+}
+
 func TestFSBackendWriteReadDelete(t *testing.T) {
 	dir := t.TempDir()
-	b := NewFSBackend(dir)
+	b := newTestFSBackend(t, dir)
 
 	ctx := context.Background()
 	path := "test/file.txt"
@@ -55,7 +66,7 @@ func TestFSBackendWriteReadDelete(t *testing.T) {
 
 func TestFSBackendListRepodata(t *testing.T) {
 	dir := t.TempDir()
-	b := NewFSBackend(dir)
+	b := newTestFSBackend(t, dir)
 	ctx := context.Background()
 
 	// Create repodata directory with files
@@ -81,7 +92,7 @@ func TestFSBackendListRepodata(t *testing.T) {
 
 func TestFSBackendListRPMs(t *testing.T) {
 	dir := t.TempDir()
-	b := NewFSBackend(dir)
+	b := newTestFSBackend(t, dir)
 	ctx := context.Background()
 
 	// Create RPM files and repodata (should be skipped)
@@ -109,7 +120,7 @@ func TestFSBackendListRPMs(t *testing.T) {
 }
 
 func TestFSBackendRepoRoot(t *testing.T) {
-	b := NewFSBackend("/srv/repo")
+	b := newTestFSBackend(t, "/srv/repo")
 	if b.RepoRoot() != "/srv/repo" {
 		t.Fatalf("expected /srv/repo, got %s", b.RepoRoot())
 	}
@@ -117,7 +128,7 @@ func TestFSBackendRepoRoot(t *testing.T) {
 
 func TestFSBackendCanceledContext(t *testing.T) {
 	dir := t.TempDir()
-	b := NewFSBackend(dir)
+	b := newTestFSBackend(t, dir)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // Cancel immediately
@@ -156,7 +167,7 @@ func TestFSBackendCanceledContext(t *testing.T) {
 
 func TestFSBackendDeleteNonExistent(t *testing.T) {
 	dir := t.TempDir()
-	b := NewFSBackend(dir)
+	b := newTestFSBackend(t, dir)
 	ctx := context.Background()
 
 	// Deleting non-existent file should not error
@@ -168,7 +179,7 @@ func TestFSBackendDeleteNonExistent(t *testing.T) {
 
 func TestFSBackendExistsNonExistent(t *testing.T) {
 	dir := t.TempDir()
-	b := NewFSBackend(dir)
+	b := newTestFSBackend(t, dir)
 	ctx := context.Background()
 
 	exists, err := b.Exists(ctx, "nonexistent.txt")

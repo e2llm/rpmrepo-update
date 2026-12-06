@@ -49,6 +49,7 @@ func (r *Repo) checkCollect(ctx context.Context) ([]string, error) {
 	if other == nil {
 		errs = append(errs, errors.New("missing other metadata in repomd.xml"))
 	}
+	verifiedXML := make(map[string][]byte, 3)
 	for _, d := range []*metadata.RepoData{primary, filelists, other} {
 		if d == nil {
 			continue
@@ -64,29 +65,15 @@ func (r *Repo) checkCollect(ctx context.Context) ([]string, error) {
 		if d.OpenSize != 0 && d.OpenSize != core.OpenSize {
 			errs = append(errs, fmt.Errorf("core %s open-size mismatch: repomd=%d actual=%d", d.Type, d.OpenSize, core.OpenSize))
 		}
+		verifiedXML[d.Type] = core.Uncompressed
 	}
 
 	// Parse packages for deeper checks.
 	var pkgs []metadata.Package
-	if len(errs) == 0 && primary != nil && filelists != nil && other != nil {
-		primaryCore, err := metadata.ReadAndVerifyCore(ctx, r.backend, *primary)
+	if len(errs) == 0 {
+		pkgs, err = metadata.ParsePackagesFromXML(verifiedXML["primary"], verifiedXML["filelists"], verifiedXML["other"])
 		if err != nil {
-			errs = append(errs, fmt.Errorf("primary parse: %w", err))
-		} else {
-			filelistsCore, err := metadata.ReadAndVerifyCore(ctx, r.backend, *filelists)
-			if err != nil {
-				errs = append(errs, fmt.Errorf("filelists parse: %w", err))
-			} else {
-				otherCore, err := metadata.ReadAndVerifyCore(ctx, r.backend, *other)
-				if err != nil {
-					errs = append(errs, fmt.Errorf("other parse: %w", err))
-				} else {
-					pkgs, err = metadata.ParsePackagesFromXML(primaryCore.Uncompressed, filelistsCore.Uncompressed, otherCore.Uncompressed)
-					if err != nil {
-						errs = append(errs, fmt.Errorf("parse packages: %w", err))
-					}
-				}
-			}
+			errs = append(errs, fmt.Errorf("parse packages: %w", err))
 		}
 	}
 

@@ -115,6 +115,7 @@ func runInit(ctx context.Context, backendType, repoRoot string, s3Opts s3Options
 	if err != nil {
 		return err
 	}
+	defer closeBackend(b)
 	r, err := newRepoWithLogger(b, logLevel)
 	if err != nil {
 		return err
@@ -158,6 +159,7 @@ func runAdd(ctx context.Context, backendType, repoRoot string, s3Opts s3Options,
 	if err != nil {
 		return err
 	}
+	defer closeBackend(b)
 	r, err := newRepoWithLogger(b, logLevel)
 	if err != nil {
 		return err
@@ -214,6 +216,7 @@ func runRemove(ctx context.Context, backendType, repoRoot string, s3Opts s3Optio
 	if err != nil {
 		return err
 	}
+	defer closeBackend(b)
 	r, err := newRepoWithLogger(b, logLevel)
 	if err != nil {
 		return err
@@ -252,6 +255,7 @@ func runCheck(ctx context.Context, backendType, repoRoot string, s3Opts s3Option
 	if err != nil {
 		return err
 	}
+	defer closeBackend(b)
 	r, err := newRepoWithLogger(b, logLevel)
 	if err != nil {
 		return err
@@ -284,6 +288,12 @@ func buildBackend(ctx context.Context, backendType, repoRoot string, s3Opts s3Op
 		return backend.NewS3Backend(ctx, repoRoot, s3Opts.endpoint, s3Opts.region, s3Opts.disableETag)
 	default:
 		return nil, fmt.Errorf("backend %q not implemented", backendType)
+	}
+}
+
+func closeBackend(b backend.Backend) {
+	if closer, ok := b.(io.Closer); ok {
+		_ = closer.Close()
 	}
 }
 

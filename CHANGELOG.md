@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.3.3
+
+- Confine filesystem repository operations to the opened repository directory. Relative links that resolve inside the repository work for file access. Use relative in-tree targets for repository symlinks.
+- `check` reads `repomd.xml` and each of the three core indexes once. It parses the same XML bytes whose checksums and sizes it verified. On S3 this saves three metadata GETs per successful check. Populated repositories still receive an RPM listing and one existence check per referenced package.
+- Go library callers can release the filesystem directory handle with `FSBackend.Close()`.
+
 ## v1.3.2
 
 - Preserve requirements, provides, conflicts, obsoletes and RPM header fields for existing packages when adding or removing another package.

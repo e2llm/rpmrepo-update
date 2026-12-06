@@ -14,6 +14,17 @@ import (
 
 const testRPM = "../../testdata/rpmrepo-fixture-1.0-1.noarch.rpm"
 
+func newTestFSBackend(t *testing.T, root string) *backend.FSBackend {
+	t.Helper()
+	b := backend.NewFSBackend(root)
+	t.Cleanup(func() {
+		if err := b.Close(); err != nil {
+			t.Errorf("close repository: %v", err)
+		}
+	})
+	return b
+}
+
 func TestSignedRPMMetadataMatchesStoredBytes(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("rpmsign requires a Unix environment")
@@ -26,7 +37,7 @@ func TestSignedRPMMetadataMatchesStoredBytes(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	ctx := context.Background()
-	b := backend.NewFSBackend(t.TempDir())
+	b := newTestFSBackend(t, t.TempDir())
 	r := New(b)
 	if err := r.InitRepo(ctx, "sha256", false); err != nil {
 		t.Fatal(err)
@@ -54,7 +65,7 @@ func TestSignedRPMMetadataMatchesStoredBytes(t *testing.T) {
 // TestInitCheckEmpty tests init + check on an empty repo.
 func TestInitCheckEmpty(t *testing.T) {
 	dir := t.TempDir()
-	b := backend.NewFSBackend(dir)
+	b := newTestFSBackend(t, dir)
 	r := New(b)
 
 	ctx := context.Background()
@@ -83,7 +94,7 @@ func TestInitCheckEmpty(t *testing.T) {
 // TestInitForceOverwrite tests that --force overwrites existing repo.
 func TestInitForceOverwrite(t *testing.T) {
 	dir := t.TempDir()
-	b := backend.NewFSBackend(dir)
+	b := newTestFSBackend(t, dir)
 	r := New(b)
 	ctx := context.Background()
 
@@ -105,7 +116,7 @@ func TestInitForceOverwrite(t *testing.T) {
 // TestInitSHA512 tests init with SHA-512 checksum.
 func TestInitSHA512(t *testing.T) {
 	dir := t.TempDir()
-	b := backend.NewFSBackend(dir)
+	b := newTestFSBackend(t, dir)
 	r := New(b)
 	ctx := context.Background()
 
@@ -124,7 +135,7 @@ func TestFullCycleWithRealRPM(t *testing.T) {
 	rpmPath := testRPM
 
 	dir := t.TempDir()
-	b := backend.NewFSBackend(dir)
+	b := newTestFSBackend(t, dir)
 	r := New(b)
 	r.AllowUnknown = true
 	ctx := context.Background()
@@ -189,7 +200,7 @@ func TestAddDryRun(t *testing.T) {
 	rpmPath := testRPM
 
 	dir := t.TempDir()
-	b := backend.NewFSBackend(dir)
+	b := newTestFSBackend(t, dir)
 	r := New(b)
 	ctx := context.Background()
 
@@ -233,7 +244,7 @@ func TestAddDuplicateError(t *testing.T) {
 	rpmPath := testRPM
 
 	dir := t.TempDir()
-	b := backend.NewFSBackend(dir)
+	b := newTestFSBackend(t, dir)
 	r := New(b)
 	ctx := context.Background()
 
@@ -256,7 +267,7 @@ func TestAddReplaceExisting(t *testing.T) {
 	rpmPath := testRPM
 
 	dir := t.TempDir()
-	b := backend.NewFSBackend(dir)
+	b := newTestFSBackend(t, dir)
 	r := New(b)
 	ctx := context.Background()
 
@@ -287,7 +298,7 @@ func TestRemoveDryRun(t *testing.T) {
 	rpmPath := testRPM
 
 	dir := t.TempDir()
-	b := backend.NewFSBackend(dir)
+	b := newTestFSBackend(t, dir)
 	r := New(b)
 	ctx := context.Background()
 
@@ -329,7 +340,7 @@ func TestRemoveByNEVRA(t *testing.T) {
 	rpmPath := testRPM
 
 	dir := t.TempDir()
-	b := backend.NewFSBackend(dir)
+	b := newTestFSBackend(t, dir)
 	r := New(b)
 	ctx := context.Background()
 
@@ -367,7 +378,7 @@ func TestRemoveByNEVRA(t *testing.T) {
 // TestRemoveNotFound tests error on missing package.
 func TestRemoveNotFound(t *testing.T) {
 	dir := t.TempDir()
-	b := backend.NewFSBackend(dir)
+	b := newTestFSBackend(t, dir)
 	r := New(b)
 	ctx := context.Background()
 
@@ -386,7 +397,7 @@ func TestCheckDetectsOrphanRPM(t *testing.T) {
 	rpmPath := testRPM
 
 	dir := t.TempDir()
-	b := backend.NewFSBackend(dir)
+	b := newTestFSBackend(t, dir)
 	r := New(b)
 	ctx := context.Background()
 
@@ -415,7 +426,7 @@ func TestCheckDetectsMissingRPM(t *testing.T) {
 	rpmPath := testRPM
 
 	dir := t.TempDir()
-	b := backend.NewFSBackend(dir)
+	b := newTestFSBackend(t, dir)
 	r := New(b)
 	ctx := context.Background()
 
@@ -443,7 +454,7 @@ func TestAddWithDestPrefix(t *testing.T) {
 	rpmPath := testRPM
 
 	dir := t.TempDir()
-	b := backend.NewFSBackend(dir)
+	b := newTestFSBackend(t, dir)
 	r := New(b)
 	r.DestPrefix = "packages"
 	ctx := context.Background()
@@ -468,7 +479,7 @@ func TestAddWithDestPrefix(t *testing.T) {
 
 func TestUnknownMetadataPolicy(t *testing.T) {
 	dir := t.TempDir()
-	b := backend.NewFSBackend(dir)
+	b := newTestFSBackend(t, dir)
 	r := New(b)
 	r.AllowUnknown = true
 	ctx := context.Background()
