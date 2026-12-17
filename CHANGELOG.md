@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.3.4
+
+- Rebuild with Go 1.27.5 to address security issues in HTTP, JSON and multipart processing. Replace existing v1.3.3 binaries to pick up these fixes.
+- Update the AWS SDK for Go, S3 transfer manager, Smithy, compression and Go crypto and system dependencies. No CLI changes.
+- For source builds, use Go 1.26.12 or Go 1.27.5 and later.
+
 ## v1.3.3
 
 - Confine filesystem repository operations to the opened repository directory. Relative links that resolve inside the repository work for file access. Use relative in-tree targets for repository symlinks.

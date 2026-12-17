@@ -1,6 +1,6 @@
 # rpmrepo-update
 
-[![Go Version](https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go)](https://go.dev/)
+[![Go Version](https://img.shields.io/badge/Go-1.26.12+-00ADD8?logo=go)](https://go.dev/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
 A fast, incremental RPM repository metadata updater written in Go. Add or remove packages from YUM/DNF repositories without downloading the entire repo.
@@ -31,7 +31,7 @@ Update time and memory scale with the size of the repository metadata and incomi
 
 ### Release binaries
 
-v1.3.3 includes binaries for Linux and macOS on amd64 and arm64, and Windows on amd64. Each release includes a `SHA256SUMS` manifest. Run the appropriate example in an empty directory. [Download v1.3.3](https://github.com/e2llm/rpmrepo-update/releases/tag/v1.3.3)
+v1.3.4 includes binaries for Linux and macOS on amd64 and arm64, and Windows on amd64. Each release includes a `SHA256SUMS` manifest. Run the appropriate example in an empty directory. [Download v1.3.4](https://github.com/e2llm/rpmrepo-update/releases/tag/v1.3.4)
 
 **Linux and macOS**
 
@@ -45,7 +45,7 @@ v1.3.3 includes binaries for Linux and macOS on amd64 and arm64, and Windows on 
     Darwin-arm64)  asset=rpmrepo-update-darwin-arm64 ;;
     *) echo "No release binary for this platform" >&2; exit 1 ;;
   esac
-  base=https://github.com/e2llm/rpmrepo-update/releases/download/v1.3.3
+  base=https://github.com/e2llm/rpmrepo-update/releases/download/v1.3.4
   curl -fLO "$base/$asset"
   curl -fLO "$base/SHA256SUMS"
   awk -v name="$asset" '$2 == name { print; count++ } END { exit (count != 1) }' SHA256SUMS > selected.sha256
@@ -64,7 +64,7 @@ v1.3.3 includes binaries for Linux and macOS on amd64 and arm64, and Windows on 
 
 ```powershell
 $ErrorActionPreference = 'Stop'
-$base = 'https://github.com/e2llm/rpmrepo-update/releases/download/v1.3.3'
+$base = 'https://github.com/e2llm/rpmrepo-update/releases/download/v1.3.4'
 $asset = 'rpmrepo-update-windows-amd64.exe'
 Invoke-WebRequest "$base/$asset" -OutFile $asset
 Invoke-WebRequest "$base/SHA256SUMS" -OutFile SHA256SUMS
@@ -75,19 +75,19 @@ if (!$entry -or (Get-FileHash $asset -Algorithm SHA256).Hash -ne ($entry -split 
 & ".\$asset" --version
 ```
 
-The release binary prints `v1.3.3`. On Windows, repository signing requires GPG4Win. RPM re-signing requires `rpmsign` on a supported Unix host.
+The release binary prints `v1.3.4`. On Windows, repository signing requires GPG4Win. RPM re-signing requires `rpmsign` on a supported Unix host.
 
 ### From source
 
-Use Go 1.26 or later to install the tagged public module.
+Use Go 1.26.12 or Go 1.27.5 and later to install the tagged public module.
 
 ```sh
-go install github.com/e2llm/rpmrepo-update/cmd/rpmrepo-update@v1.3.3
+go install github.com/e2llm/rpmrepo-update/cmd/rpmrepo-update@v1.3.4
 ```
 
 ### Upgrading existing repositories
 
-Filesystem repositories use the opened `--repo-root` for repository paths. Use relative symlinks whose targets stay inside that directory. Local input RPMs supplied to `add` can come from your build directory. Go library callers should close the filesystem backend after use. [v1.3.3 release notes](CHANGELOG.md#v133)
+Filesystem repositories use the opened `--repo-root` for repository paths. Use relative symlinks whose targets stay inside that directory. Local input RPMs supplied to `add` can come from your build directory. Go library callers should close the filesystem backend after use. [v1.3.4 release notes](CHANGELOG.md#v134)
 
 Since v1.3.2, the updater preserves RPM requirements and provides when another package is added or removed. If earlier updates already dropped dependency fields, regenerate the affected metadata from the original RPMs.
 
@@ -182,7 +182,7 @@ publish-yum:
   before_script:
     - apk add --no-cache curl
     - |
-      base=https://github.com/e2llm/rpmrepo-update/releases/download/v1.3.3
+      base=https://github.com/e2llm/rpmrepo-update/releases/download/v1.3.4
       asset=rpmrepo-update-linux-amd64
       curl -fsSLO "$base/$asset"
       curl -fsSLO "$base/SHA256SUMS"
@@ -216,7 +216,7 @@ publish-rpm:
 
     - name: Install rpmrepo-update
       run: |
-        base=https://github.com/e2llm/rpmrepo-update/releases/download/v1.3.3
+        base=https://github.com/e2llm/rpmrepo-update/releases/download/v1.3.4
         asset=rpmrepo-update-linux-amd64
         curl -fsSLO "$base/$asset"
         curl -fsSLO "$base/SHA256SUMS"
@@ -344,7 +344,7 @@ rpmrepo-update --repo-root /path/to/repo --output json check
 
 ## Requirements
 
-- Source builds require Go 1.26 or later. Prebuilt binaries run directly.
+- Source builds require Go 1.26.12 or Go 1.27.5 and later. Prebuilt binaries run directly.
 - For GPG signing: `gpg` command available in PATH
 - For RPM re-signing: `rpmsign` command available in PATH
 
